@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
 import { Member, MealStatus } from '../../types';
-import { db } from '../../db';
 import { useApp } from '../../context/AppContext';
+import { getDhakaDateString } from '../../utils/mealDeadline';
 
 interface BulkMealModalProps {
   isOpen: boolean;
   onClose: () => void;
-  date: string;
+  date?: string;
   members: Member[];
   onSuccess?: () => void;
 }
@@ -16,30 +16,41 @@ interface BulkMealModalProps {
 export const BulkMealModal: React.FC<BulkMealModalProps> = ({
   isOpen,
   onClose,
-  date,
   members,
   onSuccess,
 }) => {
   const { saveMealEntriesBulk } = useApp();
+  const [selectedDate, setSelectedDate] = useState<string>(() => getDhakaDateString(Date.now()));
   const [selectedFloor, setSelectedFloor] = useState('ALL');
   const [targetStatus, setTargetStatus] = useState<MealStatus>('ON');
   const [isApplying, setIsApplying] = useState(false);
 
-  const floors = ['ALL', '1st Floor', '2nd Floor', '3rd Floor', '4th Floor', '5th Floor'];
+  // Reset default date to running today's live date each time modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedDate(getDhakaDateString(Date.now()));
+    }
+  }, [isOpen]);
+
+  const floors = useMemo(() => {
+    const memberFloors = Array.from(new Set(members.map((m) => m.floor).filter(Boolean))).sort();
+    return ['ALL', ...memberFloors];
+  }, [members]);
 
   const handleApply = async () => {
+    if (!selectedDate) return;
     setIsApplying(true);
     const targetMembers = members.filter(
       (m) => m.status === 'Active' && (selectedFloor === 'ALL' || m.floor === selectedFloor)
     );
 
-    const month = date.substring(0, 7);
+    const month = selectedDate.substring(0, 7);
     const count = targetStatus === 'ON' ? 1 : targetStatus === 'Double' ? 2 : 0;
 
     const entriesToPut = targetMembers.map((m) => ({
-      id: `${m.id}_${date}`,
+      id: `${m.id}_${selectedDate}`,
       memberId: m.id,
-      date,
+      date: selectedDate,
       month,
       type: targetStatus,
       count,
@@ -57,10 +68,23 @@ export const BulkMealModal: React.FC<BulkMealModalProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       title="Bulk Meal Status Entry"
-      subtitle={`Apply meal status in bulk for date: ${date}`}
+      subtitle={`Apply meal status in bulk for date: ${selectedDate}`}
       maxWidth="md"
     >
       <div className="space-y-4">
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+            Target Date *
+          </label>
+          <input
+            type="date"
+            value={selectedDate}
+            onChange={(e) => setSelectedDate(e.target.value)}
+            required
+            className="w-full text-sm p-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-emerald-500 font-semibold text-slate-800"
+          />
+        </div>
+
         <div>
           <label className="block text-xs font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
             Target Floor
@@ -133,14 +157,14 @@ export const BulkMealModal: React.FC<BulkMealModalProps> = ({
         <div className="p-3 bg-slate-50 rounded-xl text-xs text-slate-600">
           This will set <strong>{targetStatus}</strong> for all active borders in{' '}
           <strong>{selectedFloor === 'ALL' ? 'entire mess' : selectedFloor}</strong> on{' '}
-          <strong>{date}</strong>. Existing entries for this date will be updated.
+          <strong>{selectedDate}</strong>. Existing entries for this date will be updated.
         </div>
 
         <div className="flex justify-end gap-3 pt-4 border-t border-slate-100">
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={handleApply} isLoading={isApplying}>
+          <Button variant="primary" onClick={handleApply} isLoading={isApplying} disabled={!selectedDate}>
             Apply Bulk Update
           </Button>
         </div>

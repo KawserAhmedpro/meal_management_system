@@ -19,6 +19,7 @@ import {
   CalendarOff,
 } from 'lucide-react';
 import { formatMonthName } from '../../utils/formatters';
+import { getDhakaDateString, getDhakaMonthString } from '../../utils/mealDeadline';
 
 export const MealManagementPage: React.FC = () => {
   const { selectedMonth, setSelectedMonth } = useApp();
@@ -26,7 +27,10 @@ export const MealManagementPage: React.FC = () => {
   const [searchFilter, setSearchFilter] = useState('');
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const [isClosureOpen, setIsClosureOpen] = useState(false);
-  const [selectedDailyDate, setSelectedDailyDate] = useState(`${selectedMonth}-01`);
+  const [selectedDailyDate, setSelectedDailyDate] = useState(() => {
+    const todayStr = getDhakaDateString(Date.now());
+    return todayStr.startsWith(selectedMonth) ? todayStr : `${selectedMonth}-01`;
+  });
 
   // Query members and month meals (exclude soft-deleted tombstones)
   const members = useLiveQuery(() => db.members.where('status').equals('Active').filter((m) => !m._isDeleted).toArray(), []) || [];
@@ -43,7 +47,8 @@ export const MealManagementPage: React.FC = () => {
     const nextM = String(date.getMonth() + 1).padStart(2, '0');
     const newMonth = `${nextY}-${nextM}`;
     setSelectedMonth(newMonth);
-    setSelectedDailyDate(`${newMonth}-01`);
+    const liveMonth = getDhakaMonthString(Date.now());
+    setSelectedDailyDate(newMonth === liveMonth ? getDhakaDateString(Date.now()) : `${newMonth}-01`);
   };
 
   return (
