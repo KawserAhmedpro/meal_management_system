@@ -149,7 +149,7 @@ export const PublicPortalPage: React.FC = () => {
       meta.availableMonths.forEach((m) => set.add(m));
     }
     set.add(selectedMonth);
-    set.add('2026-03');
+    set.add(getCurrentYearMonth());
     return Array.from(set).sort().reverse();
   }, [meta, selectedMonth]);
 
