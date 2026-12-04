@@ -3,9 +3,12 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   collection,
   doc,
+  getDoc,
+  getDocFromServer,
   onSnapshot,
   query,
   orderBy,
+  where,
   Unsubscribe,
 } from 'firebase/firestore';
 import { firestore, isFirebaseConfigured } from '../services/firebase';
@@ -14,6 +17,7 @@ import { db } from '../db';
 import {
   Member,
   MealEntry,
+  MealStatus,
   Expense,
   Deposit,
   Category,
@@ -21,6 +25,8 @@ import {
   ManagerPeriod,
   DailyMealClosure,
 } from '../types';
+import { getTrustedServerNowMs, syncTrustedServerTime } from '../services/serverTime';
+import { isMealLockedForMember } from '../utils/mealDeadline';
 import { DEFAULT_SETTINGS, DEFAULT_CATEGORIES } from '../db/seedData';
 import {
   COLLECTIONS,
@@ -29,6 +35,11 @@ import {
 import { DataMutationGateway } from '../services/dataGateway';
 import { outboxFlusher, SyncDiagnostics } from '../services/outboxFlusher';
 import { safeInboundSync } from '../services/inboundSync';
+import { syncAdminMemberEditToAccount } from '../services/memberAccounts';
+import {
+  FRESH_START_APPLIED_STORAGE_KEY,
+  resetLocalOperationalDatabase,
+} from '../services/freshStartReset';
 import {
   sanitizeAndBuildPublicData,
   publishMonthToPublicPortal,
@@ -64,6 +75,7 @@ export interface DataContextType {
   saveMember: (member: Member) => Promise<void>;
   deleteMember: (id: string) => Promise<void>;
   saveMealEntry: (entry: MealEntry) => Promise<void>;
+  saveOwnMemberMealEntry: (date: string, status: MealStatus) => Promise<void>;
   saveMealEntriesBulk: (entries: MealEntry[]) => Promise<void>;
   saveExpense: (expense: Expense) => Promise<void>;
   deleteExpense: (id: string) => Promise<void>;
@@ -101,8 +113,13 @@ const getCurrentYearMonth = (): string => {
 };
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, isApprovedMember, memberAccount } = useAuth();
   const isCloudActive = Boolean(isFirebaseConfigured && user && isAdmin && firestore);
+  const memberIdForSession = isApprovedMember ? memberAccount?.memberId || null : null;
+  const isMemberCloudActive = Boolean(
+    isFirebaseConfigured && user && !isAdmin && isApprovedMember && memberIdForSession && firestore
+  );
+  const isAnyCloudSyncActive = isCloudActive || isMemberCloudActive;
 
   // Fallback Dexie queries (exclude soft-deleted tombstones from active operational state)
   const dexieMembers = useLiveQuery(() => db.members.filter((m) => !m._isDeleted).toArray(), []) || [];
@@ -138,6 +155,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [activeQuickModal, setActiveQuickModal] = useState<'meal' | 'expense' | 'deposit' | 'member' | null>(null);
 
   // Network listener
+  const [isFreshStartReady, setIsFreshStartReady] = useState<boolean>(false);
+
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
@@ -152,6 +171,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Set up Firestore realtime listeners when Cloud is active
   useEffect(() => {
     if (!isCloudActive || !firestore) {
+      setIsFreshStartReady(false);
       setCloudMembers(null);
       setCloudMealEntries(null);
       setCloudExpenses(null);
@@ -163,6 +183,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return;
     }
 
+    let cancelled = false;
     const unsubscribers: Unsubscribe[] = [];
     let pendingAny = false;
 
@@ -176,8 +197,49 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    try {
-      // 1. Members
+    const applyFreshStartEpochIfNeeded = async (remoteResetAt: unknown) => {
+      if (typeof remoteResetAt !== 'number' || remoteResetAt <= 0) return;
+      let localAppliedAt = 0;
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localAppliedAt = Number(window.localStorage.getItem(FRESH_START_APPLIED_STORAGE_KEY) || '0') || 0;
+      }
+      if (remoteResetAt > localAppliedAt) {
+        console.log('[DataContext] Detected new Fresh Start Reset epoch; clearing stale local IndexedDB & outbox...');
+        await resetLocalOperationalDatabase(remoteResetAt);
+      }
+    };
+
+    const startAdminSync = async () => {
+      try {
+        const freshStartRef = doc(firestore!, COLLECTIONS.APP_METADATA, 'freshStart');
+        try {
+          const snap = await getDocFromServer(freshStartRef).catch(() => getDoc(freshStartRef));
+          if (snap.exists()) {
+            await applyFreshStartEpochIfNeeded(snap.data()?.resetAt);
+          }
+        } catch {
+          // Offline fallback: proceed safely with cached local state
+        }
+
+        if (cancelled) return;
+        setIsFreshStartReady(true);
+
+        // Watch freshStart metadata so other open Admin tabs reset immediately too
+        unsubscribers.push(
+          onSnapshot(
+            freshStartRef,
+            (snapshot) => {
+              if (snapshot.exists()) {
+                applyFreshStartEpochIfNeeded(snapshot.data()?.resetAt).catch((err) =>
+                  console.error('[DataContext] FreshStart watcher error:', err)
+                );
+              }
+            },
+            () => {}
+          )
+        );
+
+        // 1. Members
       const qMembers = query(collection(firestore, COLLECTIONS.MEMBERS));
       unsubscribers.push(
         onSnapshot(
@@ -347,16 +409,108 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (e: any) {
       console.warn('[DataContext] Listener setup error:', e);
       setSyncError(e.message);
+      setIsFreshStartReady(true);
+    }
+    };
+
+    startAdminSync();
+
+    return () => {
+      cancelled = true;
+      setIsFreshStartReady(false);
+      unsubscribers.forEach((unsub) => unsub());
+    };
+  }, [isCloudActive]);
+
+  // Scoped Firestore realtime listeners for Approved Verified Member (own data + closures only)
+  useEffect(() => {
+    if (!isMemberCloudActive || !firestore || !memberIdForSession) {
+      return;
+    }
+
+    const unsubscribers: Unsubscribe[] = [];
+    const checkMemberPending = (snapshotMetadata: { hasPendingWrites: boolean }) => {
+      if (snapshotMetadata.hasPendingWrites) {
+        setHasPendingWrites(true);
+      } else {
+        setHasPendingWrites(false);
+        setLastSyncedAt(new Date());
+      }
+    };
+
+    try {
+      // 1. Own Member profile document
+      const ownMemberRef = doc(firestore, COLLECTIONS.MEMBERS, memberIdForSession);
+      unsubscribers.push(
+        onSnapshot(
+          ownMemberRef,
+          { includeMetadataChanges: true },
+          (snapshot) => {
+            checkMemberPending(snapshot.metadata);
+            if (snapshot.exists()) {
+              const memberDoc = snapshot.data() as Member;
+              safeInboundSync(db.members, COLLECTIONS.MEMBERS, [memberDoc], (m) => m.id).catch((err) =>
+                console.error('[DataContext] Member inbound sync error:', err)
+              );
+            }
+          },
+          (err) => setSyncError(err.message)
+        )
+      );
+
+      // 2. Own Meal Entries only
+      const qOwnMeals = query(
+        collection(firestore, COLLECTIONS.MEAL_ENTRIES),
+        where('memberId', '==', memberIdForSession)
+      );
+      unsubscribers.push(
+        onSnapshot(
+          qOwnMeals,
+          { includeMetadataChanges: true },
+          (snapshot) => {
+            checkMemberPending(snapshot.metadata);
+            const list: MealEntry[] = [];
+            snapshot.forEach((d) => list.push(d.data() as MealEntry));
+            if (list.length > 0) {
+              safeInboundSync(db.mealEntries, COLLECTIONS.MEAL_ENTRIES, list, (m) => m.id).catch((err) =>
+                console.error('[DataContext] Member meals inbound sync error:', err)
+              );
+            }
+          },
+          (err) => setSyncError(err.message)
+        )
+      );
+
+      // 3. Daily Closures (read-only notice for FULL_OFF mess holidays)
+      const qClosures = query(collection(firestore, COLLECTIONS.DAILY_CLOSURES));
+      unsubscribers.push(
+        onSnapshot(
+          qClosures,
+          { includeMetadataChanges: true },
+          (snapshot) => {
+            const list: DailyMealClosure[] = [];
+            snapshot.forEach((d) => list.push(d.data() as DailyMealClosure));
+            if (list.length > 0) {
+              safeInboundSync(db.dailyClosures, COLLECTIONS.DAILY_CLOSURES, list, (c) => c.date).catch((err) =>
+                console.error('[DataContext] Closures inbound sync error:', err)
+              );
+            }
+          },
+          (err) => console.warn('[DataContext] Member closure listener error:', err)
+        )
+      );
+    } catch (e: any) {
+      console.warn('[DataContext] Member listener setup error:', e);
     }
 
     return () => {
       unsubscribers.forEach((unsub) => unsub());
     };
-  }, [isCloudActive]);
+  }, [isMemberCloudActive, memberIdForSession]);
 
-  // Start Outbox Flusher lifecycle when cloud is active
+  // Start Outbox Flusher lifecycle when Admin (after freshStart guard) or Approved Member cloud sync is active
   useEffect(() => {
-    if (!isCloudActive) {
+    if (!isAnyCloudSyncActive || (isCloudActive && !isFreshStartReady)) {
       outboxFlusher.stopPeriodicSync();
       return;
     }
@@ -373,7 +527,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubscribeFlusher();
       outboxFlusher.stopPeriodicSync();
     };
-  }, [isCloudActive]);
+  }, [isAnyCloudSyncActive, isCloudActive, isFreshStartReady]);
 
   // Determine Effective Data Sources: Local-First (Dexie is always authoritative local operational storage)
   const members = dexieMembers;
@@ -387,14 +541,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Sync state calculation based on Outbox and Diagnostics
   const syncState: SyncState = useMemo(() => {
-    if (!isCloudActive) return 'LOCAL_ONLY';
+    if (!isAnyCloudSyncActive) return 'LOCAL_ONLY';
     if (!isOnline) return 'OFFLINE_WORKING';
     if (syncDiagnostics?.conflictsCount && syncDiagnostics.conflictsCount > 0) return 'SYNC_CONFLICT';
     if (syncDiagnostics?.quarantinedCount && syncDiagnostics.quarantinedCount > 0) return 'SYNC_CONFLICT';
     if (syncDiagnostics?.status === 'syncing' || hasPendingWrites) return 'ONLINE_SYNCING';
     if (syncDiagnostics?.status === 'error' || syncError) return 'SYNC_ERROR';
     return 'ONLINE_SYNCED';
-  }, [isCloudActive, isOnline, syncDiagnostics, hasPendingWrites, syncError]);
+  }, [isAnyCloudSyncActive, isOnline, syncDiagnostics, hasPendingWrites, syncError]);
 
   const pendingWritesCount = useMemo(() => {
     return (syncDiagnostics?.pendingCount || 0) + (syncDiagnostics?.leasedCount || 0);
@@ -426,15 +580,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const saveMember = async (member: Member) => {
-    await DataMutationGateway.saveMember(member);
+    const { entity } = await DataMutationGateway.saveMember(member);
     if (isCloudActive) {
+      await syncAdminMemberEditToAccount(entity);
       outboxFlusher.triggerSync();
     }
   };
 
   const deleteMember = async (id: string) => {
-    await DataMutationGateway.deleteMember(id);
+    const { entity } = await DataMutationGateway.deleteMember(id);
     if (isCloudActive) {
+      await syncAdminMemberEditToAccount(entity, { deleted: true });
       outboxFlusher.triggerSync();
     }
   };
@@ -442,6 +598,38 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const saveMealEntry = async (entry: MealEntry) => {
     await DataMutationGateway.saveMealEntry(entry);
     if (isCloudActive) {
+      outboxFlusher.triggerSync();
+    }
+  };
+
+  const saveOwnMemberMealEntry = async (date: string, status: MealStatus) => {
+    if (!user || !isApprovedMember || !memberAccount?.memberId) {
+      throw new Error('Unauthorized: Only approved, verified members can update their own meals.');
+    }
+
+    if (navigator.onLine) {
+      await syncTrustedServerTime(user.uid);
+    }
+
+    const trustedNowMs = getTrustedServerNowMs();
+    if (isMealLockedForMember(date, trustedNowMs)) {
+      throw new Error('Meal selection for this date is locked (10:00 PM Bangladesh Time previous-night deadline passed).');
+    }
+
+    const memberId = memberAccount.memberId;
+    const count = status === 'ON' ? 1 : status === 'Double' ? 2 : 0;
+    const entry: MealEntry = {
+      id: `${memberId}_${date}`,
+      memberId,
+      date,
+      month: date.substring(0, 7),
+      type: status,
+      count,
+      updatedAt: Date.now(),
+    };
+
+    await DataMutationGateway.saveMealEntry(entry);
+    if (isMemberCloudActive) {
       outboxFlusher.triggerSync();
     }
   };
@@ -727,11 +915,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         syncState,
         pendingWritesCount,
         lastSyncedAt,
-        isCloudConnected: isCloudActive,
+        isCloudConnected: isAnyCloudSyncActive,
         createMember,
         saveMember,
         deleteMember,
         saveMealEntry,
+        saveOwnMemberMealEntry,
         saveMealEntriesBulk,
         saveExpense,
         deleteExpense,

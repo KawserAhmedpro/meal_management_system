@@ -7,16 +7,15 @@ service cloud.firestore {
     // CRITICAL SECURITY ENFORCEMENT:
     // 1. Authorized Admin UID has full access across all operational collections.
     // 2. Strict UID validation: Only request.auth.uid == 'iSOfrQnFU2gxQekEFUOjSOSeEi82'
-    // 3. Public visitors have READ-ONLY access strictly and exclusively to
+    // 3. Approved & email-verified Members have strictly scoped access:
+    //    - Read ONLY their own memberAccounts/{uid}, members/{memberId}, mealEntries, and dailyClosures.
+    //    - Create/update ONLY their own mealEntries BEFORE 10:00 PM Asia/Dhaka (UTC+6) on the
+    //      previous night for the target meal date, validated via server request.time.
+    //    - Cannot edit profile fields, role, approval status, other members, or financial collections.
+    // 4. Public visitors have READ-ONLY access strictly and exclusively to
     //    whitelisted 'public_portal/meta' and 'public_portal/{monthId}' documents.
-    // 4. Strict month format validation: YYYY-MM where MM is 01–12.
-    // 5. Strict field allowlist: Prevents any sensitive or unexpected fields from
-    //    being published to public portal documents.
-    // 6. Delete operations are separated from create/update so request.resource.data
-    //    is never evaluated on deletion.
-    // 7. Unauthenticated users cannot write, update, or delete any document.
-    // 8. All private collections (members, mealEntries, expenses, deposits,
-    //    categories, managers, dailyClosures, settings, appMetadata) are Admin-only.
+    // 5. All private financial/management collections (expenses, deposits, categories,
+    //    managers, settings, appMetadata, approvedEmailIndex) are strictly Admin-only.
     //
     // Authorized Admin UID: iSOfrQnFU2gxQekEFUOjSOSeEi82
     // =========================================================================
@@ -25,8 +24,51 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == 'iSOfrQnFU2gxQekEFUOjSOSeEi82';
     }
 
+    function memberAccountPath() {
+      return /databases/$(database)/documents/memberAccounts/$(request.auth.uid);
+    }
+
+    function memberAccountExists() {
+      return request.auth != null && exists(memberAccountPath());
+    }
+
+    function getMemberAccountData() {
+      return get(memberAccountPath()).data;
+    }
+
+    function isApprovedMember() {
+      return request.auth != null
+        && !isAuthorizedAdmin()
+        && request.auth.token.email_verified == true
+        && memberAccountExists()
+        && getMemberAccountData().role == 'member'
+        && getMemberAccountData().status == 'approved'
+        && getMemberAccountData().memberId is string
+        && getMemberAccountData().memberId.size() > 0;
+    }
+
     function isValidMonthId(monthId) {
       return monthId.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+
+    function isValidMealDateStr(dateStr) {
+      return dateStr is string
+        && dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // Target meal date D (YYYY-MM-DD 00:00:00 UTC) minus 8 hours = (D - 1 day) 16:00:00 UTC
+    // Since Asia/Dhaka is permanently UTC+06:00, 16:00 UTC == 22:00 (10:00 PM) Asia/Dhaka.
+    function mealDeadlineUtcTimestamp(dateStr) {
+      return timestamp.date(
+        int(dateStr[0:4]),
+        int(dateStr[5:7]),
+        int(dateStr[8:10])
+      ) - duration.value(8, 'h');
+    }
+
+    function isBeforeDhakaTenPmDeadline(dateStr) {
+      return isValidMealDateStr(dateStr)
+        && request.time < mealDeadlineUtcTimestamp(dateStr);
     }
 
     // Strict field allowlist & nested type validation for public_portal/meta
@@ -83,7 +125,6 @@ service cloud.firestore {
     }
 
     // Strict field allowlist for public_portal/{monthId}
-    // Operational monthly data only. No duplicated manager assignment summary.
     function isValidMonthDoc() {
       return request.resource.data.keys().hasOnly([
         'month',
@@ -96,33 +137,155 @@ service cloud.firestore {
       ]);
     }
 
-    // 1. PUBLIC PORTAL COLLECTION:
-    // Whitelisted documents only. No broad wildcard matching.
+    function isValidPendingMemberApplication(uid) {
+      let data = request.resource.data;
+      return data.keys().hasOnly([
+        'uid',
+        'email',
+        'emailVerified',
+        'fullName',
+        'hallName',
+        'room',
+        'role',
+        'status',
+        'memberId',
+        'appliedAt',
+        'updatedAt'
+      ])
+      && data.uid == uid
+      && data.uid == request.auth.uid
+      && data.email is string
+      && request.auth.token.email is string
+      && data.email.lower() == request.auth.token.email.lower()
+      && data.emailVerified == false
+      && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+      && data.hallName is string && data.hallName.size() >= 2 && data.hallName.size() <= 100
+      && data.room is string && data.room.size() >= 1 && data.room.size() <= 40
+      && data.role == 'member'
+      && data.status == 'pending'
+      && data.memberId == null
+      && data.appliedAt is number
+      && data.updatedAt is number;
+    }
 
-    // A. Meta Document: Public read-only; Admin create/update with allowlist; Admin delete
+    function isValidAdminMemberAccountWrite() {
+      let data = request.resource.data;
+      let validStatus = data.status in ['pending', 'approved', 'rejected', 'suspended'];
+      let validApproval = data.status != 'approved' || (
+        data.emailVerified == true &&
+        data.role == 'member' &&
+        data.memberId is string &&
+        data.memberId.size() > 0
+      );
+      return data.role == 'member' && validStatus && validApproval;
+    }
+
+    function isValidMemberMealWrite(docId) {
+      let acc = getMemberAccountData();
+      let data = request.resource.data;
+      let validTypeCount =
+        (data.type == 'ON' && data.count == 1) ||
+        (data.type == 'Double' && data.count == 2) ||
+        (data.type == 'OFF' && data.count == 0) ||
+        (data.type == 'Blank' && data.count == 0);
+
+      return isApprovedMember()
+        && data.keys().hasOnly([
+          'id',
+          'memberId',
+          'date',
+          'month',
+          'type',
+          'count',
+          'note',
+          'updatedAt',
+          '_version',
+          '_lastOpId',
+          '_lastModifiedLocally',
+          '_serverTimestamp',
+          '_isDeleted',
+          '_deletedAt',
+          '_deletedVersion'
+        ])
+        && data.memberId == acc.memberId
+        && isValidMealDateStr(data.date)
+        && docId == acc.memberId + '_' + data.date
+        && data.id == docId
+        && data.month == data.date[0:7]
+        && validTypeCount
+        && (!('_isDeleted' in data) || data._isDeleted == false)
+        && (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 200))
+        && data.updatedAt is number
+        && isBeforeDhakaTenPmDeadline(data.date);
+    }
+
+    // 1. PUBLIC PORTAL COLLECTION:
     match /public_portal/meta {
       allow read: if true;
       allow create, update: if isAuthorizedAdmin() && isValidMetaDoc();
       allow delete: if isAuthorizedAdmin();
     }
 
-    // B. Monthly Documents: Public read-only for valid YYYY-MM (01-12);
-    // Admin create/update with month format & allowlist; Admin delete
     match /public_portal/{monthId} {
       allow read: if isValidMonthId(monthId);
       allow create, update: if isAuthorizedAdmin() && isValidMonthId(monthId) && isValidMonthDoc();
       allow delete: if isAuthorizedAdmin();
     }
 
-    // 2. STRICTLY PRIVATE COLLECTIONS:
-    // Only authorized Admin UID may read, create, update, or delete.
-    // Public unauthenticated access is completely blocked with permission-denied.
+    // 2. MEMBER SELF-SIGNUP & ROLE ACCOUNTS:
+    match /memberAccounts/{uid} {
+      allow get: if isAuthorizedAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isAuthorizedAdmin();
+      allow create: if (isAuthorizedAdmin() && isValidAdminMemberAccountWrite())
+        || (request.auth != null && request.auth.uid == uid && !isAuthorizedAdmin() && isValidPendingMemberApplication(uid));
+      allow update: if (isAuthorizedAdmin() && isValidAdminMemberAccountWrite())
+        || (
+          request.auth != null
+          && request.auth.uid == uid
+          && !isAuthorizedAdmin()
+          && request.auth.token.email_verified == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['emailVerified', 'updatedAt'])
+          && request.resource.data.emailVerified == true
+          && request.resource.data.updatedAt is number
+        );
+      allow delete: if isAuthorizedAdmin();
+    }
+
+    // Admin-only index enforcing unique email per approved member profile
+    match /approvedEmailIndex/{emailKey} {
+      allow read, write: if isAuthorizedAdmin();
+    }
+
+    // Trusted server-clock calibration document per authenticated user
+    match /memberClockSync/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || isAuthorizedAdmin());
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['serverTime'])
+        && request.resource.data.serverTime == request.time;
+      allow delete: if isAuthorizedAdmin();
+    }
+
+    // 3. OPERATIONAL COLLECTIONS (STRICT RBAC):
     match /members/{docId} {
-      allow read, write: if isAuthorizedAdmin();
+      allow read: if isAuthorizedAdmin()
+        || (isApprovedMember() && (docId == getMemberAccountData().memberId || resource.data.uid == request.auth.uid));
+      allow write: if isAuthorizedAdmin();
     }
+
     match /mealEntries/{docId} {
-      allow read, write: if isAuthorizedAdmin();
+      allow read: if isAuthorizedAdmin()
+        || (isApprovedMember() && resource.data.memberId == getMemberAccountData().memberId);
+      allow create, update: if isAuthorizedAdmin() || isValidMemberMealWrite(docId);
+      allow delete: if isAuthorizedAdmin();
     }
+
+    match /dailyClosures/{docId} {
+      allow read: if isAuthorizedAdmin() || isApprovedMember();
+      allow write: if isAuthorizedAdmin();
+    }
+
+    // 4. STRICTLY ADMIN-ONLY PRIVATE FINANCIAL & SYSTEM COLLECTIONS:
     match /expenses/{docId} {
       allow read, write: if isAuthorizedAdmin();
     }
@@ -133,9 +296,6 @@ service cloud.firestore {
       allow read, write: if isAuthorizedAdmin();
     }
     match /managers/{docId} {
-      allow read, write: if isAuthorizedAdmin();
-    }
-    match /dailyClosures/{docId} {
       allow read, write: if isAuthorizedAdmin();
     }
     match /settings/{docId} {

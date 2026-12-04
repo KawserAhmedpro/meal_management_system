@@ -14,7 +14,6 @@ import {
   ManagerCorrection,
   SequenceCounter,
 } from '../types';
-import { SEED_MEMBERS } from './seedMembers';
 import { DEFAULT_CATEGORIES, DEFAULT_SETTINGS } from './seedData';
 
 export class MealDatabase extends Dexie {
@@ -116,100 +115,39 @@ export class MealDatabase extends Dexie {
 
 export const db = new MealDatabase();
 
-// Initialize database with default seed data if empty
+// Initialize database with clean system defaults (never auto-seeds old operational members/managers)
 export async function initializeDatabase(): Promise<void> {
   try {
-    const memberCount = await db.members.count();
-    if (memberCount === 0) {
-      console.log('Seeding initial members from SULTAN MEAL...');
-      const now = Date.now();
-      const membersToInsert: Member[] = SEED_MEMBERS.map((m) => ({
-        ...m,
-        createdAt: now,
+    const now = Date.now();
+
+    // Ensure durable member_id sequence counter exists without ever resetting downwards
+    const seqCounter = await db.sequence_counters.get('member_id');
+    if (!seqCounter) {
+      const allMembers = await db.members.toArray();
+      let maxNum = 0;
+      for (const m of allMembers) {
+        const match = m.id && m.id.match(/^MEM-(\d+)$/i);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxNum) maxNum = num;
+        }
+      }
+      await db.sequence_counters.put({
+        id: 'member_id',
+        lastValue: maxNum,
         updatedAt: now,
-      }));
+      });
+    }
 
-      await db.transaction(
-        'rw',
-        [db.members, db.categories, db.settings, db.managers, db.sequence_counters],
-        async () => {
-          await db.members.bulkPut(membersToInsert);
-          await db.categories.bulkPut(DEFAULT_CATEGORIES);
-          await db.settings.put(DEFAULT_SETTINGS);
-          // Initial manager
-          await db.managers.put({
-            id: 'MGR-001',
-            name: DEFAULT_SETTINGS.managerName || 'Ratul',
-            startDate: '2026-01-01',
-            endDate: null,
-            status: 'Active',
-            notes: 'Initial mess manager',
-            createdAt: now,
-            updatedAt: now,
-          });
+    // Ensure system settings and default expense categories exist
+    const settings = await db.settings.get('app_settings');
+    if (!settings) {
+      await db.settings.put(DEFAULT_SETTINGS);
+    }
 
-          // Initialize sequence counter to highest seed numeric member ID
-          let maxSeedNum = 0;
-          for (const m of membersToInsert) {
-            const match = m.id && m.id.match(/^MEM-(\d+)$/i);
-            if (match) {
-              const num = parseInt(match[1], 10);
-              if (!isNaN(num) && num > maxSeedNum) maxSeedNum = num;
-            }
-          }
-          await db.sequence_counters.put({
-            id: 'member_id',
-            lastValue: maxSeedNum,
-            updatedAt: now,
-          });
-        }
-      );
-      console.log(`Seeded ${membersToInsert.length} members successfully.`);
-    } else {
-      // Ensure sequence counter exists and is reconciled
-      const seqCounter = await db.sequence_counters.get('member_id');
-      if (!seqCounter) {
-        const allMembers = await db.members.toArray();
-        let maxNum = 0;
-        for (const m of allMembers) {
-          const match = m.id && m.id.match(/^MEM-(\d+)$/i);
-          if (match) {
-            const num = parseInt(match[1], 10);
-            if (!isNaN(num) && num > maxNum) maxNum = num;
-          }
-        }
-        await db.sequence_counters.put({
-          id: 'member_id',
-          lastValue: maxNum,
-          updatedAt: Date.now(),
-        });
-      }
-
-      // Ensure settings and categories exist
-      const settings = await db.settings.get('app_settings');
-      if (!settings) {
-        await db.settings.put(DEFAULT_SETTINGS);
-      }
-      const catCount = await db.categories.count();
-      if (catCount === 0) {
-        await db.categories.bulkPut(DEFAULT_CATEGORIES);
-      }
-      // Ensure at least one manager exists
-      const mgrCount = await db.managers.count();
-      if (mgrCount === 0) {
-        const now = Date.now();
-        const currentSettings = (await db.settings.get('app_settings')) || DEFAULT_SETTINGS;
-        await db.managers.put({
-          id: 'MGR-001',
-          name: currentSettings.managerName || 'Ratul',
-          startDate: '2026-01-01',
-          endDate: null,
-          status: 'Active',
-          notes: 'Mess manager',
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+    const catCount = await db.categories.count();
+    if (catCount === 0) {
+      await db.categories.bulkPut(DEFAULT_CATEGORIES);
     }
   } catch (error) {
     console.error('Failed to initialize database:', error);

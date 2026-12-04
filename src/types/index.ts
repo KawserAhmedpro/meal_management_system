@@ -1,10 +1,34 @@
 export type MealStatus = 'ON' | 'Double' | 'OFF' | 'Blank';
 
+export type UserRole = 'admin' | 'member';
+export type MemberAccountStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
+
+export interface MemberAccount {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  fullName: string;
+  hallName: string;
+  room: string;
+  role: 'member';
+  status: MemberAccountStatus;
+  memberId: string | null;
+  rejectionReason?: string | null;
+  appliedAt: number;
+  updatedAt: number;
+  approvedAt?: number | null;
+  approvedBy?: string | null;
+  suspendedAt?: number | null;
+}
+
 export interface Member {
   id: string; // e.g. "MEM-001" or UUID
   name: string;
   room: string; // e.g. "ROOM-101"
   floor: string; // e.g. "1st Floor"
+  hallName?: string;
+  email?: string;
+  uid?: string;
   joiningDate: string; // YYYY-MM-DD
   status: 'Active' | 'Inactive';
   phone?: string;

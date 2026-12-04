@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 
 export const SyncStatusIndicator: React.FC = () => {
   const { syncState, lastSyncedAt, isCloudConnected } = useData();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const [showPopover, setShowPopover] = useState(false);
 
   const getStatusConfig = () => {
@@ -105,7 +105,7 @@ export const SyncStatusIndicator: React.FC = () => {
               </div>
               {user && (
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Admin Account:</span>
+                  <span className="text-slate-500">{isAdmin ? 'Admin Account:' : 'Member Account:'}</span>
                   <span className="font-semibold text-slate-800 truncate max-w-[140px]" title={user.email || ''}>
                     {user.email}
                   </span>
@@ -122,13 +122,17 @@ export const SyncStatusIndicator: React.FC = () => {
             </div>
 
             <div className="pt-1 flex items-center justify-between">
-              <Link
-                to="/backup"
-                onClick={() => setShowPopover(false)}
-                className="text-emerald-700 hover:text-emerald-900 font-semibold underline text-xs"
-              >
-                Migration & Backup
-              </Link>
+              {isAdmin ? (
+                <Link
+                  to="/backup"
+                  onClick={() => setShowPopover(false)}
+                  className="text-emerald-700 hover:text-emerald-900 font-semibold underline text-xs"
+                >
+                  Migration & Backup
+                </Link>
+              ) : (
+                <span className="text-[11px] text-slate-400">Scoped Member Sync</span>
+              )}
               <button
                 onClick={() => setShowPopover(false)}
                 className="text-slate-400 hover:text-slate-700 text-xs px-2 py-1 rounded-lg hover:bg-slate-100"

@@ -4,8 +4,10 @@ import { AuthProvider } from './context/AuthContext';
 import { AppProvider } from './context/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthGuard } from './components/auth/AuthGuard';
+import { MemberGuard } from './components/auth/MemberGuard';
 import { Layout } from './components/layout/Layout';
 import { LoginPage } from './modules/auth/LoginPage';
+import { MemberDashboardPage } from './modules/memberDashboard/MemberDashboardPage';
 import { PublicPortalPage } from './modules/public/PublicPortalPage';
 import { DashboardPage } from './modules/dashboard/DashboardPage';
 import { MembersPage } from './modules/members/MembersPage';
@@ -34,6 +36,16 @@ export function App() {
               {/* Public Member Portal route (Read-only, no login required) */}
               <Route path="/public" element={<PublicPortalPage />} />
               <Route path="/portal" element={<Navigate to="/public" replace />} />
+
+              {/* Protected Member Dashboard route (Approved & email-verified Member role only) */}
+              <Route
+                path="/member"
+                element={
+                  <MemberGuard>
+                    <MemberDashboardPage />
+                  </MemberGuard>
+                }
+              />
 
               {/* Protected Application Routes */}
               <Route

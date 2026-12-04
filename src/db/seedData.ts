@@ -1,5 +1,10 @@
 import { Category, SystemSettings } from '../types';
 
+const getDynamicCurrentYearMonth = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
 export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'cat-1', name: 'Market', isDefault: true },
   { id: 'cat-2', name: 'Vegetables', isDefault: true },
@@ -13,7 +18,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   id: 'app_settings',
-  managerName: 'Ratul',
+  managerName: 'Mess Manager',
   messName: 'Omar Ekushe Hall Mess',
   institutionName: 'Mymensingh Engineering College',
   hallName: 'Omar Ekushe Hall',
@@ -24,7 +29,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   dateFormat: 'yyyy-MM-dd',
   pinLockEnabled: false,
   pinCode: '',
-  selectedMonth: '2026-03',
+  selectedMonth: getDynamicCurrentYearMonth(),
   lastBackupDate: null,
   reminderDays: 7,
 };

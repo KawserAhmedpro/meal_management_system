@@ -51,6 +51,7 @@ export type OperationOutcome =
   | { type: 'COMMITTED'; version: number }
   | { type: 'ALREADY_APPLIED'; version: number }
   | { type: 'CONFLICT'; remoteData: any; remoteVersion: number }
+  | { type: 'PERMISSION_DENIED'; message: string }
   | { type: 'NETWORK_ERROR'; message: string };
 
 export class OutboxFlusher {
@@ -231,8 +232,8 @@ export class OutboxFlusher {
     this.notifyListeners();
 
     try {
-      await this.flushQueue();
       this.lastError = null;
+      await this.flushQueue();
     } catch (err: any) {
       console.warn('[OutboxFlusher] Flush queue encountered an error:', err);
       this.lastError = err.message || 'Unknown sync error';
@@ -357,6 +358,16 @@ export class OutboxFlusher {
             cloudSyncStatus: 'PENDING_UPLOAD',
           };
           await db.conflicts.put(conflictRecord);
+        } else if (outcome.type === 'PERMISSION_DENIED') {
+          this.lastError = outcome.message;
+          await db.sync_outbox.update(op.opId, {
+            status: 'failed_exhausted',
+            retryCount: FLUSHER_CONFIG.MAX_RETRIES,
+            leaseToken: null,
+            leaseExpiresAt: null,
+            updatedAt: now,
+            error: outcome.message,
+          });
         } else if (outcome.type === 'NETWORK_ERROR') {
           const nextRetry = op.retryCount + 1;
           if (nextRetry >= FLUSHER_CONFIG.MAX_RETRIES) {
@@ -457,9 +468,20 @@ export class OutboxFlusher {
         };
       });
     } catch (err: any) {
+      const msg = err?.message || 'Firestore transaction failed';
+      if (
+        err?.code === 'permission-denied' ||
+        msg.includes('permission-denied') ||
+        msg.includes('Missing or insufficient permissions')
+      ) {
+        return {
+          type: 'PERMISSION_DENIED',
+          message: `permission-denied: ${msg}`,
+        };
+      }
       return {
         type: 'NETWORK_ERROR',
-        message: err.message || 'Firestore transaction failed',
+        message: msg,
       };
     }
   }

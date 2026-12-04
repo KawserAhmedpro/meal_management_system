@@ -33,6 +33,9 @@ export const COLLECTIONS = {
   SETTINGS: 'settings',
   APP_METADATA: 'appMetadata',
   PUBLIC_PORTAL: 'public_portal',
+  MEMBER_ACCOUNTS: 'memberAccounts',
+  APPROVED_EMAIL_INDEX: 'approvedEmailIndex',
+  MEMBER_CLOCK_SYNC: 'memberClockSync',
 } as const;
 
 export type SyncState =

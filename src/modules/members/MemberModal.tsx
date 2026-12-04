@@ -16,6 +16,7 @@ interface MemberModalProps {
 
 interface FormValues {
   name: string;
+  hallName: string;
   room: string;
   floor: string;
   joiningDate: string;
@@ -39,6 +40,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
   } = useForm<FormValues>({
     defaultValues: {
       name: '',
+      hallName: 'Omar Ekushe Hall',
       room: 'ROOM-101',
       floor: '1st Floor',
       joiningDate: new Date().toISOString().split('T')[0],
@@ -53,6 +55,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
     if (memberToEdit) {
       reset({
         name: memberToEdit.name,
+        hallName: memberToEdit.hallName || 'Omar Ekushe Hall',
         room: memberToEdit.room,
         floor: memberToEdit.floor,
         joiningDate: memberToEdit.joiningDate,
@@ -63,6 +66,7 @@ export const MemberModal: React.FC<MemberModalProps> = ({
     } else {
       reset({
         name: '',
+        hallName: 'Omar Ekushe Hall',
         room: 'ROOM-101',
         floor: '1st Floor',
         joiningDate: new Date().toISOString().split('T')[0],
@@ -124,6 +128,12 @@ export const MemberModal: React.FC<MemberModalProps> = ({
           placeholder="e.g. Ashik, Arnob, Robin"
           {...register('name', { required: 'Name is required' })}
           error={errors.name?.message}
+        />
+
+        <Input
+          label="Hall Name"
+          placeholder="e.g. Omar Ekushe Hall"
+          {...register('hallName')}
         />
 
         <div className="grid grid-cols-2 gap-4">

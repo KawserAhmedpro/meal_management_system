@@ -14,6 +14,7 @@ import { QuickActions } from './QuickActions';
 import { DashboardCharts } from './DashboardCharts';
 import { RecentExpenses } from './RecentExpenses';
 import { RecentDeposits } from './RecentDeposits';
+import { MemberRequestsSection } from '../members/MemberRequestsSection';
 import { Calendar, Building, MapPin, Globe, Share2, ExternalLink, Check } from 'lucide-react';
 
 export const DashboardPage: React.FC = () => {
@@ -313,6 +314,9 @@ export const DashboardPage: React.FC = () => {
         <RecentExpenses expenses={activeExpenses} currencySymbol={settings.currencySymbol} />
         <RecentDeposits deposits={activeDeposits} currencySymbol={settings.currencySymbol} />
       </div>
+
+      {/* Member Signup Requests Management Section */}
+      <MemberRequestsSection />
     </div>
   );
 };
