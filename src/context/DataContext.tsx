@@ -879,7 +879,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Debounced auto-publish to Public Portal when dining data or managers change
   useEffect(() => {
-    if (!isCloudActive) return;
+    if (!isCloudActive || !isFreshStartReady) return;
     if (members.length === 0 && mealEntries.length === 0 && expenses.length === 0) return;
 
     const timer = setTimeout(() => {
@@ -889,6 +889,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => clearTimeout(timer);
   }, [
     isCloudActive,
+    isFreshStartReady,
     selectedMonth,
     members.length,
     mealEntries.length,

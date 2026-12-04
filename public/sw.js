@@ -9,9 +9,10 @@ const PRECACHE_ASSETS = [
   'logo.svg',
 ];
 
-// 1. Install Event: Pre-cache minimal shell assets
+// 1. Install Event: Pre-cache minimal shell assets and activate promptly
 self.addEventListener('install', (event) => {
   const scope = self.registration.scope;
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
       const urlsToCache = PRECACHE_ASSETS.map((asset) => new URL(asset, scope).href);
