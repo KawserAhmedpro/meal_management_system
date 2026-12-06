@@ -32,6 +32,8 @@ import { formatMonthName } from '../../utils/formatters';
 
 interface SettingsFormValues {
   managerName: string;
+  managerContact: string;
+  announcement: string;
   messName: string;
   institutionName: string;
   hallName: string;
@@ -116,6 +118,8 @@ export const SettingsPage: React.FC = () => {
   } = useForm<SettingsFormValues>({
     defaultValues: {
       managerName: settings.managerName || 'Ratul',
+      managerContact: settings.managerContact ?? '01792468805',
+      announcement: settings.announcement ?? '',
       messName: settings.messName || 'Omar Ekushe Hall Mess',
       institutionName: settings.institutionName || 'Mymensingh Engineering College',
       hallName: settings.hallName || 'Omar Ekushe Hall',
@@ -137,6 +141,8 @@ export const SettingsPage: React.FC = () => {
     if (settings && !hasInitialized.current) {
       reset({
         managerName: settings.managerName || 'Ratul',
+        managerContact: settings.managerContact ?? '01792468805',
+        announcement: settings.announcement ?? '',
         messName: settings.messName || 'Omar Ekushe Hall Mess',
         institutionName: settings.institutionName || 'Mymensingh Engineering College',
         hallName: settings.hallName || 'Omar Ekushe Hall',
@@ -157,8 +163,17 @@ export const SettingsPage: React.FC = () => {
 
   const onSubmit = async (data: SettingsFormValues) => {
     try {
+      const trimmedAnnouncement = (data.announcement || '').trim();
+      const announcementChanged = trimmedAnnouncement !== (settings.announcement || '');
       await updateSettings({
         ...data,
+        managerContact: (data.managerContact || '').trim(),
+        announcement: trimmedAnnouncement,
+        announcementUpdatedAt: trimmedAnnouncement
+          ? announcementChanged
+            ? Date.now()
+            : settings.announcementUpdatedAt || Date.now()
+          : null,
         managerFeePerMeal: Number(data.managerFeePerMeal) || 5,
         reminderDays: Number(data.reminderDays) || 7,
       });
@@ -215,21 +230,33 @@ export const SettingsPage: React.FC = () => {
                 {...register('managerName', { required: 'Manager name is required' })}
               />
               <Input
+                label="Manager Contact Number"
+                placeholder="01792468805"
+                {...register('managerContact')}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <Input
                 label="Hall Name *"
                 placeholder="e.g. Omar Ekushe Hall"
                 {...register('hallName')}
               />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Institution Name"
                 placeholder="e.g. Mymensingh Engineering College"
                 {...register('institutionName')}
               />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Input
                 label="Mess / Batch Name"
                 placeholder="e.g. Omar Ekushe Hall Mess"
                 {...register('messName')}
+              />
+              <Input
+                label="Public & Member Announcement"
+                placeholder="Optional notice banner text..."
+                {...register('announcement')}
               />
             </div>
           </CardContent>

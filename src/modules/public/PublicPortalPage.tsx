@@ -20,6 +20,8 @@ import {
   AlertTriangle,
   FileText,
   UserCheck,
+  Phone,
+  Megaphone,
 } from 'lucide-react';
 import {
   subscribeToPublicMonth,
@@ -420,11 +422,54 @@ export const PublicPortalPage: React.FC = () => {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-slate-400 shrink-0">
-            <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Viewing: <strong className="text-emerald-300">{formatMonthName(selectedMonth)}</strong></span>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {(() => {
+              const contactNum =
+                meta?.managerContact !== undefined && meta?.managerContact !== null
+                  ? meta.managerContact.trim()
+                  : '01792468805';
+              if (!contactNum) return null;
+              return (
+                <a
+                  href={`tel:${contactNum}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-mono font-semibold transition"
+                  title="Call Mess Manager"
+                >
+                  <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Manager: {contactNum}</span>
+                </a>
+              );
+            })()}
+            <div className="flex items-center gap-2 text-slate-400">
+              <Calendar className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Viewing: <strong className="text-emerald-300">{formatMonthName(selectedMonth)}</strong></span>
+            </div>
           </div>
         </div>
+
+        {/* Admin Text Announcement Banner */}
+        {meta?.announcement && meta.announcement.trim().length > 0 && (
+          <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-100 shadow-sm">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">
+              <Megaphone className="w-4 h-4" />
+            </div>
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-amber-300 uppercase tracking-wider text-[11px]">
+                  Mess Notice / Announcement
+                </span>
+                {meta.announcementUpdatedAt && (
+                  <span className="text-[11px] text-amber-300/80">
+                    Updated: {new Date(meta.announcementUpdatedAt).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-white leading-relaxed whitespace-pre-wrap break-words">
+                {meta.announcement}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Manager Assignment-Period Public Operational Summary */}
         {(() => {

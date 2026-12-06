@@ -275,6 +275,28 @@ async function runAll() {
     if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}: ${JSON.stringify(res.data)}`);
   });
 
+  await runTestCase('Admin CAN WRITE managerContact & announcement to /public_portal/meta', async () => {
+    const res = await patchDoc('public_portal/meta', {
+      messName: 'Omar Ekushe Hall Mess',
+      currencySymbol: '৳',
+      activeMonth: '2026-12',
+      availableMonths: ['2026-12'],
+      lastPublishedAt: 1795200000000,
+      managerContact: '01792468805',
+      announcement: 'Tomorrow dinner will be served at 8:30 PM.',
+      announcementUpdatedAt: 1795200000000
+    }, ADMIN_UID);
+    if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}: ${JSON.stringify(res.data)}`);
+  });
+
+  await runTestCase('Admin CANNOT WRITE oversized announcement (>1000 chars) to /public_portal/meta', async () => {
+    const res = await patchDoc('public_portal/meta', {
+      messName: 'Mess',
+      announcement: 'x'.repeat(1001)
+    }, ADMIN_UID);
+    if (res.status !== 403) throw new Error(`Expected 403 Forbidden on oversized announcement, got ${res.status}`);
+  });
+
   await runTestCase('Admin CANNOT WRITE unexpected field inside currentManager (e.g. deposits)', async () => {
     const res = await patchDoc('public_portal/meta', {
       messName: 'Mess',

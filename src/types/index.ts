@@ -102,6 +102,9 @@ export interface DailyMealClosure {
 export interface SystemSettings {
   id: string; // "app_settings"
   managerName: string;
+  managerContact?: string;
+  announcement?: string;
+  announcementUpdatedAt?: number | null;
   messName: string;
   institutionName: string;
   hallName: string;

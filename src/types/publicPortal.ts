@@ -30,6 +30,9 @@ export interface PublicPortalMeta {
   lastPublishedAt: number; // unix timestamp
   currentManager?: PublicCurrentManagerSummary | null;
   availableManagers?: PublicCurrentManagerSummary[];
+  managerContact?: string | null;
+  announcement?: string | null;
+  announcementUpdatedAt?: number | null;
 }
 
 export interface PublicMemberInfo {

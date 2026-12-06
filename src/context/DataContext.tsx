@@ -793,6 +793,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lastPublishedAt: Date.now(),
         currentManager: currentManagerSummary,
         availableManagers,
+        managerContact: settings.managerContact ?? '01792468805',
+        announcement: settings.announcement || '',
+        announcementUpdatedAt: settings.announcementUpdatedAt || null,
       });
 
       setLastPublicSyncedAt(new Date());
@@ -865,6 +868,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         lastPublishedAt: Date.now(),
         currentManager: currentManagerSummary,
         availableManagers,
+        managerContact: settings.managerContact ?? '01792468805',
+        announcement: settings.announcement || '',
+        announcementUpdatedAt: settings.announcementUpdatedAt || null,
       });
 
       setLastPublicSyncedAt(new Date());
@@ -898,6 +904,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     managers,
     settings.managerFeePerMeal,
     settings.messName,
+    settings.managerContact,
+    settings.announcement,
+    settings.announcementUpdatedAt,
   ]);
 
   return (

@@ -83,7 +83,10 @@ service cloud.firestore {
         'availableMonths',
         'lastPublishedAt',
         'currentManager',
-        'availableManagers'
+        'availableManagers',
+        'managerContact',
+        'announcement',
+        'announcementUpdatedAt'
       ]);
 
       let validCurrentManager = !('currentManager' in data) ||
@@ -121,7 +124,24 @@ service cloud.firestore {
         data.availableManagers == null ||
         data.availableManagers is list;
 
-      return hasAllowedKeys && validCurrentManager && validAvailableManagers;
+      let validManagerContact = !('managerContact' in data) ||
+        data.managerContact == null ||
+        (data.managerContact is string && data.managerContact.size() <= 40);
+
+      let validAnnouncement = !('announcement' in data) ||
+        data.announcement == null ||
+        (data.announcement is string && data.announcement.size() <= 1000);
+
+      let validAnnouncementUpdatedAt = !('announcementUpdatedAt' in data) ||
+        data.announcementUpdatedAt == null ||
+        data.announcementUpdatedAt is number;
+
+      return hasAllowedKeys
+        && validCurrentManager
+        && validAvailableManagers
+        && validManagerContact
+        && validAnnouncement
+        && validAnnouncementUpdatedAt;
     }
 
     // Strict field allowlist for public_portal/{monthId}

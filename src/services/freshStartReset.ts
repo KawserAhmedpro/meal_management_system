@@ -264,6 +264,9 @@ export async function executeFreshStartReset(
       lastPublishedAt: now,
       currentManager: null,
       availableManagers: [],
+      managerContact: existingSettings?.managerContact ?? DEFAULT_SETTINGS.managerContact ?? '01792468805',
+      announcement: '',
+      announcementUpdatedAt: null,
     });
 
     // Clear obsolete migration doc & record freshStart audit stamp
