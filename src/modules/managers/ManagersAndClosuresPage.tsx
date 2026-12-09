@@ -9,6 +9,7 @@ import { StatCard } from '../../components/ui/StatCard';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { ManagerModal } from './ManagerModal';
 import { DailyClosureModal } from './DailyClosureModal';
+import { MessNoticeControlCard } from '../dashboard/MessNoticeControlCard';
 import { ManagerPeriod, DailyMealClosure } from '../../types';
 import {
   calculateMonthSummary,
@@ -222,6 +223,9 @@ export const ManagersAndClosuresPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Manager Contact & Mess Announcement Control */}
+      <MessNoticeControlCard />
 
       {/* ======================= TAB 1: MANAGER HISTORY ======================= */}
       {activeTab === 'managers' && (
