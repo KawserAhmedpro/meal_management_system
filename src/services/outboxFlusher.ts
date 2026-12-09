@@ -56,6 +56,9 @@ export type OperationOutcome =
 
 export class OutboxFlusher {
   private isFlushing = false;
+  private activeFlushPromise: Promise<void> | null = null;
+  private resyncRequested = false;
+  private hasAttemptedStartupRecovery = false;
   private pollTimer: any = null;
   private lastFlushedAt: Date | null = null;
   private lastError: string | null = null;
@@ -95,8 +98,10 @@ export class OutboxFlusher {
     this.pollTimer = setInterval(() => {
       this.triggerSync();
     }, FLUSHER_CONFIG.POLL_INTERVAL_MS);
-    // Initial sync trigger
-    this.triggerSync();
+    // Recover any operations previously stuck in failed_exhausted once per session startup, then flush
+    this.recoverFailedOnStartup().finally(() => {
+      this.triggerSync();
+    });
   }
 
   public stopPeriodicSync() {
@@ -140,12 +145,16 @@ export class OutboxFlusher {
       let leasedCount = 0;
       let quarantinedCount = 0;
       let exhaustedCount = 0;
+      let latestExhaustedError: string | null = null;
 
       for (const op of counts) {
         if (op.status === 'pending') pendingCount++;
         else if (op.status === 'leased') leasedCount++;
         else if (op.status === 'quarantined') quarantinedCount++;
-        else if (op.status === 'failed_exhausted') exhaustedCount++;
+        else if (op.status === 'failed_exhausted') {
+          exhaustedCount++;
+          if (op.error) latestExhaustedError = op.error;
+        }
       }
 
       const conflictsCount = await db.conflicts.where('status').equals('UNRESOLVED').count();
@@ -157,7 +166,7 @@ export class OutboxFlusher {
         status = 'conflict';
       } else if (this.isFlushing || leasedCount > 0) {
         status = 'syncing';
-      } else if (this.lastError && pendingCount > 0) {
+      } else if (exhaustedCount > 0 || (this.lastError && pendingCount > 0)) {
         status = 'error';
       } else if (pendingCount > 0) {
         status = 'pending';
@@ -171,7 +180,7 @@ export class OutboxFlusher {
         exhaustedCount,
         conflictsCount,
         lastFlushedAt: this.lastFlushedAt,
-        lastError: this.lastError,
+        lastError: this.lastError || latestExhaustedError,
       };
     } catch {
       return {
@@ -221,27 +230,71 @@ export class OutboxFlusher {
   // ---------------------------------------------------------------------------
 
   /**
+   * Resets any previously exhausted operations once per startup/session so repaired rules or restored admin sessions
+   * automatically push previously stuck offline/local operations without infinite retry loops.
+   */
+  private async recoverFailedOnStartup(): Promise<void> {
+    if (this.hasAttemptedStartupRecovery) return;
+    if (!this.isOnline || !isFirebaseConfigured || !firestore) return;
+    this.hasAttemptedStartupRecovery = true;
+
+    try {
+      const exhaustedOps = await db.sync_outbox
+        .where('status')
+        .equals('failed_exhausted')
+        .toArray();
+      if (exhaustedOps.length === 0) return;
+
+      const now = Date.now();
+      for (const op of exhaustedOps) {
+        await db.sync_outbox.update(op.opId, {
+          status: 'pending',
+          retryCount: 0,
+          leaseToken: null,
+          leaseExpiresAt: null,
+          error: null,
+          updatedAt: now,
+        });
+      }
+    } catch (err) {
+      console.warn('[OutboxFlusher] Startup failed-op recovery warning:', err);
+    }
+  }
+
+  /**
    * Triggers an immediate asynchronous outbox flush.
+   * Coalesces concurrent triggers and runs an extra pass if new operations were queued mid-flush.
    */
   public async triggerSync(): Promise<void> {
-    if (this.isFlushing) return;
     if (!this.isOnline) return;
     if (!isFirebaseConfigured || !firestore) return;
+
+    if (this.activeFlushPromise) {
+      this.resyncRequested = true;
+      return this.activeFlushPromise;
+    }
 
     this.isFlushing = true;
     this.notifyListeners();
 
-    try {
-      this.lastError = null;
-      await this.flushQueue();
-    } catch (err: any) {
-      console.warn('[OutboxFlusher] Flush queue encountered an error:', err);
-      this.lastError = err.message || 'Unknown sync error';
-    } finally {
-      this.isFlushing = false;
-      this.lastFlushedAt = new Date();
-      this.notifyListeners();
-    }
+    this.activeFlushPromise = (async () => {
+      try {
+        do {
+          this.resyncRequested = false;
+          await this.flushQueue();
+        } while (this.resyncRequested && this.isOnline);
+      } catch (err: any) {
+        console.warn('[OutboxFlusher] Flush queue encountered an error:', err);
+        this.lastError = err.message || 'Unknown sync error';
+      } finally {
+        this.isFlushing = false;
+        this.activeFlushPromise = null;
+        this.lastFlushedAt = new Date();
+        this.notifyListeners();
+      }
+    })();
+
+    return this.activeFlushPromise;
   }
 
   /**
@@ -265,6 +318,8 @@ export class OutboxFlusher {
         hasMoreWork = false;
         break;
       }
+
+      this.lastError = null;
 
       // 3. Filter operations eligible to execute (satisfying exponential backoff)
       const eligibleOps: OutboxOperation[] = [];
@@ -508,6 +563,37 @@ export class OutboxFlusher {
 
     this.triggerSync();
     return true;
+  }
+
+  /**
+   * Retries all operations currently stuck in failed_exhausted status.
+   */
+  public async retryAllFailed(waitForSync = false): Promise<number> {
+    const failedOps = await db.sync_outbox
+      .where('status')
+      .equals('failed_exhausted')
+      .toArray();
+    if (failedOps.length === 0) return 0;
+
+    const now = Date.now();
+    for (const op of failedOps) {
+      await db.sync_outbox.update(op.opId, {
+        status: 'pending',
+        retryCount: 0,
+        leaseToken: null,
+        leaseExpiresAt: null,
+        error: null,
+        updatedAt: now,
+      });
+    }
+
+    this.lastError = null;
+    if (waitForSync) {
+      await this.triggerSync();
+    } else {
+      this.triggerSync();
+    }
+    return failedOps.length;
   }
 }
 

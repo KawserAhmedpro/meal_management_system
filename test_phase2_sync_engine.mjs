@@ -559,6 +559,43 @@ async function runPhase2Tests() {
   assert(mgr2Accounting.totalManagerFee === 15, 'Period 2: Total manager fee = 3 * 5 = 15');
 
   // ===========================================================================
+  // TEST GROUP 10: Exhausted Failure Diagnostics & Recovery (No Fake "Synced")
+  // ===========================================================================
+  console.log('\n--- TEST GROUP 10: Exhausted Failure Diagnostics & Recovery ---');
+
+  await db.sync_outbox.clear();
+  await db.conflicts.clear();
+  const { operation: failedMealOp } = await DataMutationGateway.saveMealEntry({
+    id: 'MEM-001_2026-12-10',
+    memberId: 'MEM-001',
+    date: '2026-12-10',
+    month: '2026-12',
+    type: 'ON',
+    count: 1,
+    updatedAt: Date.now(),
+  });
+  await db.sync_outbox.update(failedMealOp.opId, {
+    status: 'failed_exhausted',
+    retryCount: FLUSHER_CONFIG.MAX_RETRIES,
+    error: 'permission-denied: Null value error',
+  });
+
+  const exhaustedFlusher = new OutboxFlusher();
+  const errDiag = await exhaustedFlusher.getDiagnostics();
+  assert(errDiag.exhaustedCount === 1, 'Diagnostics counts failed_exhausted outbox items');
+  assert(errDiag.status === 'error', `Diagnostics reports "error" (never fake "synced") when failed_exhausted > 0 (got: ${errDiag.status})`);
+  assert(
+    Boolean(errDiag.lastError && errDiag.lastError.includes('permission-denied')),
+    'Diagnostics surfaces persisted error reason from failed_exhausted operation'
+  );
+
+  const resetCount = await exhaustedFlusher.retryAllFailed();
+  assert(resetCount === 1, 'retryAllFailed() resets failed_exhausted operation back to pending');
+  const recoveredFailedOp = await db.sync_outbox.get(failedMealOp.opId);
+  assert(recoveredFailedOp && recoveredFailedOp.status === 'pending', 'Recovered operation status is pending');
+  assert(recoveredFailedOp && recoveredFailedOp.retryCount === 0, 'Recovered operation retryCount reset to 0');
+
+  // ===========================================================================
   // SUMMARY
   // ===========================================================================
   console.log('\n========================================================================');

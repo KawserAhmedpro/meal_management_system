@@ -5,9 +5,10 @@ import { Cloud, CloudOff, RefreshCw, CheckCircle2, AlertCircle, HardDrive, Shiel
 import { Link } from 'react-router-dom';
 
 export const SyncStatusIndicator: React.FC = () => {
-  const { syncState, lastSyncedAt, isCloudConnected } = useData();
+  const { syncState, syncDiagnostics, lastSyncedAt, isCloudConnected, retryFailedSyncs } = useData();
   const { user, isAdmin } = useAuth();
   const [showPopover, setShowPopover] = useState(false);
+  const [isRetrying, setIsRetrying] = useState(false);
 
   const getStatusConfig = () => {
     switch (syncState) {
@@ -120,6 +121,34 @@ export const SyncStatusIndicator: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {syncDiagnostics && syncDiagnostics.exhaustedCount > 0 && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 space-y-2">
+                <div className="font-semibold text-[11px]">
+                  {syncDiagnostics.exhaustedCount} record(s) failed to sync to Cloud
+                </div>
+                {syncDiagnostics.lastError && (
+                  <p className="text-[10px] text-rose-700 break-words">
+                    {syncDiagnostics.lastError}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={isRetrying}
+                  onClick={async () => {
+                    setIsRetrying(true);
+                    try {
+                      await retryFailedSyncs();
+                    } finally {
+                      setIsRetrying(false);
+                    }
+                  }}
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition disabled:opacity-50"
+                >
+                  {isRetrying ? 'Retrying...' : 'Retry Failed Syncs'}
+                </button>
+              </div>
+            )}
 
             <div className="pt-1 flex items-center justify-between">
               {isAdmin ? (

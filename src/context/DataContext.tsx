@@ -66,9 +66,11 @@ export interface DataContextType {
 
   // Sync state
   syncState: SyncState;
+  syncDiagnostics: SyncDiagnostics | null;
   pendingWritesCount: number;
   lastSyncedAt: Date | null;
   isCloudConnected: boolean;
+  retryFailedSyncs: () => Promise<number>;
 
   // Mutation methods
   createMember: (memberData: Omit<Member, 'id'> | Member) => Promise<Member>;
@@ -546,13 +548,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (syncDiagnostics?.conflictsCount && syncDiagnostics.conflictsCount > 0) return 'SYNC_CONFLICT';
     if (syncDiagnostics?.quarantinedCount && syncDiagnostics.quarantinedCount > 0) return 'SYNC_CONFLICT';
     if (syncDiagnostics?.status === 'syncing' || hasPendingWrites) return 'ONLINE_SYNCING';
+    if (syncDiagnostics?.exhaustedCount && syncDiagnostics.exhaustedCount > 0) return 'SYNC_ERROR';
     if (syncDiagnostics?.status === 'error' || syncError) return 'SYNC_ERROR';
     return 'ONLINE_SYNCED';
   }, [isAnyCloudSyncActive, isOnline, syncDiagnostics, hasPendingWrites, syncError]);
 
   const pendingWritesCount = useMemo(() => {
-    return (syncDiagnostics?.pendingCount || 0) + (syncDiagnostics?.leasedCount || 0);
+    return (
+      (syncDiagnostics?.pendingCount || 0) +
+      (syncDiagnostics?.leasedCount || 0) +
+      (syncDiagnostics?.exhaustedCount || 0)
+    );
   }, [syncDiagnostics]);
+
+  const retryFailedSyncs = async (): Promise<number> => {
+    setSyncError(null);
+    return await outboxFlusher.retryAllFailed(true);
+  };
 
   // Selected Month Synchronization
   useEffect(() => {
@@ -617,9 +629,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const memberId = memberAccount.memberId;
+    const entryId = `${memberId}_${date}`;
     const count = status === 'ON' ? 1 : status === 'Double' ? 2 : 0;
     const entry: MealEntry = {
-      id: `${memberId}_${date}`,
+      id: entryId,
       memberId,
       date,
       month: date.substring(0, 7),
@@ -628,9 +641,38 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updatedAt: Date.now(),
     };
 
-    await DataMutationGateway.saveMealEntry(entry);
-    if (isMemberCloudActive) {
-      outboxFlusher.triggerSync();
+    const prevLocal = await db.mealEntries.get(entryId);
+    const { operation } = await DataMutationGateway.saveMealEntry(entry);
+
+    if (isMemberCloudActive && navigator.onLine) {
+      await outboxFlusher.triggerSync();
+      const latestOp = await db.sync_outbox.get(operation.opId);
+
+      if (latestOp?.status === 'failed_exhausted') {
+        if (latestOp.error?.startsWith('permission-denied')) {
+          // Roll back unaccepted local write so UI does not diverge from Firestore
+          await db.transaction('rw', [db.mealEntries, db.sync_outbox], async () => {
+            if (prevLocal) {
+              await db.mealEntries.put(prevLocal);
+            } else {
+              await db.mealEntries.delete(entryId);
+            }
+            await db.sync_outbox.delete(operation.opId);
+          });
+          throw new Error(
+            'Cloud rejected this meal update (deadline passed or Firestore rules not updated).'
+          );
+        }
+        throw new Error(
+          `Saved locally, but cloud sync failed: ${latestOp.error || 'Network error'}`
+        );
+      }
+
+      if (latestOp?.status === 'quarantined') {
+        throw new Error(
+          'Version conflict detected with server. Please refresh the page and try again.'
+        );
+      }
     }
   };
 
@@ -883,6 +925,14 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const publicSyncDataSignature = useMemo(() => {
+    const memberSig = members.map((m) => `${m.id}:${m._version ?? 0}:${m.status}`).join(',');
+    const mealSig = mealEntries.map((m) => `${m.id}:${m._version ?? 0}:${m.count}`).join(',');
+    const expenseSig = expenses.map((e) => `${e.id}:${e._version ?? 0}:${e.amount}`).join(',');
+    const closureSig = dailyClosures.map((c) => `${c.date}:${c._version ?? 0}:${c.status}`).join(',');
+    return `${memberSig}#${mealSig}#${expenseSig}#${closureSig}`;
+  }, [members, mealEntries, expenses, dailyClosures]);
+
   // Debounced auto-publish to Public Portal when dining data or managers change
   useEffect(() => {
     if (!isCloudActive || !isFreshStartReady) return;
@@ -897,10 +947,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     isCloudActive,
     isFreshStartReady,
     selectedMonth,
-    members.length,
-    mealEntries.length,
-    expenses.length,
-    dailyClosures.length,
+    publicSyncDataSignature,
     managers,
     settings.managerFeePerMeal,
     settings.messName,
@@ -923,9 +970,11 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         selectedMonth,
         setSelectedMonth,
         syncState,
+        syncDiagnostics,
         pendingWritesCount,
         lastSyncedAt,
         isCloudConnected: isAnyCloudSyncActive,
+        retryFailedSyncs,
         createMember,
         saveMember,
         deleteMember,

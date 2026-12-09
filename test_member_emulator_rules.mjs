@@ -483,6 +483,63 @@ async function run() {
   // -------------------------------------------------------------------------
   console.log('\nGroup 3: Server-Side 10:00 PM Asia/Dhaka Deadline Enforcement');
 
+  await test(`Member CAN get non-existent own mealEntry (${MEMBER1_ID}_${openFutureDate} -> 404, not 403) for transaction create`, async () => {
+    const res = await getDoc(`mealEntries/${MEMBER1_ID}_${openFutureDate}`, [
+      MEMBER1_UID,
+      MEMBER1_EMAIL,
+      true,
+    ]);
+    assert.equal(res.status, 404);
+  });
+
+  await test(`Member CANNOT get non-existent mealEntry for another member or malformed docId (403)`, async () => {
+    const otherRes = await getDoc(`mealEntries/${MEMBER2_ID}_${openFutureDate}`, [
+      MEMBER1_UID,
+      MEMBER1_EMAIL,
+      true,
+    ]);
+    assert.equal(otherRes.status, 403);
+
+    const badDocRes = await getDoc(`mealEntries/${MEMBER1_ID}_invalid`, [
+      MEMBER1_UID,
+      MEMBER1_EMAIL,
+      true,
+    ]);
+    assert.equal(badDocRes.status, 403);
+  });
+
+  await test(`Member CAN query own mealEntries via structured query and CANNOT list all`, async () => {
+    const queryUrl = `${BASE_URL}:runQuery`;
+    const ownQueryRes = await fetch(queryUrl, {
+      method: 'POST',
+      headers: getHeaders(MEMBER1_UID, MEMBER1_EMAIL, true),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'mealEntries' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'memberId' },
+              op: 'EQUAL',
+              value: { stringValue: MEMBER1_ID },
+            },
+          },
+        },
+      }),
+    });
+    assert.equal(ownQueryRes.status, 200);
+
+    const allQueryRes = await fetch(queryUrl, {
+      method: 'POST',
+      headers: getHeaders(MEMBER1_UID, MEMBER1_EMAIL, true),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'mealEntries' }],
+        },
+      }),
+    });
+    assert.equal(allQueryRes.status, 403);
+  });
+
   await test(`Member CAN set meal ON (1) for open future date (${openFutureDate}) before 10 PM previous night`, async () => {
     const res = await patchDoc(
       `mealEntries/${MEMBER1_ID}_${openFutureDate}`,

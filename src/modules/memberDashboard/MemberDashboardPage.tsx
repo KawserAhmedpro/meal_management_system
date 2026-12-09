@@ -172,11 +172,12 @@ export const MemberDashboardPage: React.FC = () => {
     setSavingDate(date);
     try {
       await saveOwnMemberMealEntry(date, status);
+      const countLabel = status === 'ON' ? 1 : status === 'Double' ? 2 : 0;
       setFeedback({
         type: 'success',
-        msg: `Meal for ${formatDate(date)} updated to ${status} (${
-          status === 'ON' ? 1 : status === 'Double' ? 2 : 0
-        }).`,
+        msg: navigator.onLine
+          ? `Meal for ${formatDate(date)} updated to ${status} (${countLabel}) and synced to cloud.`
+          : `Meal for ${formatDate(date)} saved locally as ${status} (${countLabel}). Will sync when online.`,
       });
     } catch (err: any) {
       setFeedback({

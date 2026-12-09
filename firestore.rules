@@ -200,6 +200,13 @@ service cloud.firestore {
       return data.role == 'member' && validStatus && validApproval;
     }
 
+    function isOwnMealDocId(docId) {
+      let ownPrefix = getMemberAccountData().memberId + '_';
+      return docId.size() == ownPrefix.size() + 10
+        && docId[0:ownPrefix.size()] == ownPrefix
+        && isValidMealDateStr(docId[ownPrefix.size():docId.size()]);
+    }
+
     function isValidMemberMealWrite(docId) {
       let acc = getMemberAccountData();
       let data = request.resource.data;
@@ -294,7 +301,14 @@ service cloud.firestore {
     }
 
     match /mealEntries/{docId} {
-      allow read: if isAuthorizedAdmin()
+      allow get: if isAuthorizedAdmin()
+        || (
+          isApprovedMember() && (
+            (resource != null && resource.data.memberId == getMemberAccountData().memberId)
+            || (resource == null && isOwnMealDocId(docId))
+          )
+        );
+      allow list: if isAuthorizedAdmin()
         || (isApprovedMember() && resource.data.memberId == getMemberAccountData().memberId);
       allow create, update: if isAuthorizedAdmin() || isValidMemberMealWrite(docId);
       allow delete: if isAuthorizedAdmin();
