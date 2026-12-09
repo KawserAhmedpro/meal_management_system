@@ -5,7 +5,7 @@ import { Cloud, CloudOff, RefreshCw, CheckCircle2, AlertCircle, HardDrive, Shiel
 import { Link } from 'react-router-dom';
 
 export const SyncStatusIndicator: React.FC = () => {
-  const { syncState, syncDiagnostics, lastSyncedAt, isCloudConnected, retryFailedSyncs } = useData();
+  const { syncState, syncDiagnostics, syncError, lastSyncedAt, isCloudConnected, retryFailedSyncs } = useData();
   const { user, isAdmin } = useAuth();
   const [showPopover, setShowPopover] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
@@ -122,14 +122,16 @@ export const SyncStatusIndicator: React.FC = () => {
               )}
             </div>
 
-            {syncDiagnostics && syncDiagnostics.exhaustedCount > 0 && (
+            {((syncDiagnostics && syncDiagnostics.exhaustedCount > 0) || syncError) && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 space-y-2">
                 <div className="font-semibold text-[11px]">
-                  {syncDiagnostics.exhaustedCount} record(s) failed to sync to Cloud
+                  {syncDiagnostics && syncDiagnostics.exhaustedCount > 0
+                    ? `${syncDiagnostics.exhaustedCount} record(s) failed to sync to Cloud`
+                    : 'Cloud listener reported a sync error'}
                 </div>
-                {syncDiagnostics.lastError && (
+                {(syncDiagnostics?.lastError || syncError) && (
                   <p className="text-[10px] text-rose-700 break-words">
-                    {syncDiagnostics.lastError}
+                    {syncDiagnostics?.lastError || syncError}
                   </p>
                 )}
                 <button
@@ -145,7 +147,7 @@ export const SyncStatusIndicator: React.FC = () => {
                   }}
                   className="w-full py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition disabled:opacity-50"
                 >
-                  {isRetrying ? 'Retrying...' : 'Retry Failed Syncs'}
+                  {isRetrying ? 'Retrying...' : 'Retry Sync'}
                 </button>
               </div>
             )}

@@ -67,6 +67,7 @@ export interface DataContextType {
   // Sync state
   syncState: SyncState;
   syncDiagnostics: SyncDiagnostics | null;
+  syncError: string | null;
   pendingWritesCount: number;
   lastSyncedAt: Date | null;
   isCloudConnected: boolean;
@@ -174,6 +175,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (!isCloudActive || !firestore) {
       setIsFreshStartReady(false);
+      setHasPendingWrites(false);
+      if (!isAnyCloudSyncActive) {
+        setSyncError(null);
+      }
       setCloudMembers(null);
       setCloudMealEntries(null);
       setCloudExpenses(null);
@@ -188,6 +193,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let cancelled = false;
     const unsubscribers: Unsubscribe[] = [];
     let pendingAny = false;
+    setSyncError(null);
 
     const checkPending = (snapshotMetadata: { hasPendingWrites: boolean }) => {
       if (snapshotMetadata.hasPendingWrites) {
@@ -195,6 +201,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setHasPendingWrites(true);
       } else {
         setHasPendingWrites(false);
+        setSyncError(null);
         setLastSyncedAt(new Date());
       }
     };
@@ -420,6 +427,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       cancelled = true;
       setIsFreshStartReady(false);
+      setSyncError(null);
+      setHasPendingWrites(false);
       unsubscribers.forEach((unsub) => unsub());
     };
   }, [isCloudActive]);
@@ -427,15 +436,21 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Scoped Firestore realtime listeners for Approved Verified Member (own data + closures only)
   useEffect(() => {
     if (!isMemberCloudActive || !firestore || !memberIdForSession) {
+      setHasPendingWrites(false);
+      if (!isAnyCloudSyncActive) {
+        setSyncError(null);
+      }
       return;
     }
 
+    setSyncError(null);
     const unsubscribers: Unsubscribe[] = [];
     const checkMemberPending = (snapshotMetadata: { hasPendingWrites: boolean }) => {
       if (snapshotMetadata.hasPendingWrites) {
         setHasPendingWrites(true);
       } else {
         setHasPendingWrites(false);
+        setSyncError(null);
         setLastSyncedAt(new Date());
       }
     };
@@ -506,6 +521,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     return () => {
+      setSyncError(null);
+      setHasPendingWrites(false);
       unsubscribers.forEach((unsub) => unsub());
     };
   }, [isMemberCloudActive, memberIdForSession]);
@@ -971,6 +988,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSelectedMonth,
         syncState,
         syncDiagnostics,
+        syncError,
         pendingWritesCount,
         lastSyncedAt,
         isCloudConnected: isAnyCloudSyncActive,
